@@ -1,0 +1,10 @@
+node_modules/
+dist/
+chiefs_erp.db
+*.db
+.env
+*.log
+qa_*.js
+qa_*.cjs
+check_*.cjs
+phase3*.md

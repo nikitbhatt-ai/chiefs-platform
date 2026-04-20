@@ -1,14 +1,15 @@
 import { useState, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import {
   img_tahoe, img_suburban, img_blazer, img_silverado,
   img_durango, img_f150, img_piu, img_f350,
 } from "@/lib/vehicleImages";
-import { PenTool, Trash2, Printer, X, ZoomIn, ZoomOut, RotateCcw } from "lucide-react";
-import type { Customer } from "@shared/schema";
+import { printDocument, downloadDocument } from "@/lib/pdfExport";
+import { PenTool, Trash2, Printer, Download, Save, X, ZoomIn, ZoomOut, RotateCcw, FileJson } from "lucide-react";
+import type { Customer, Quote } from "@shared/schema";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 type VehicleKey = "tahoe" | "suburban" | "blazer" | "silverado" | "durango" | "f150" | "piu" | "f350";
@@ -275,6 +276,40 @@ function BlueprintCanvas({
   );
 }
 
+// ── Upfit Export HTML builder ──────────────────────────────────────────────────
+function buildUpfitBodyHtml(placedItems: PlacedItem[], selectedVehicleLabel: string, vehicleImageUrl: string): string {
+  const tableRows = placedItems.map(item => `
+    <tr>
+      <td>${item.category.replace(/_/g, " ")}</td>
+      <td style="text-transform:capitalize">${item.color}</td>
+      <td>${item.size.toUpperCase()}</td>
+      <td>${item.orient === "h" ? "Horizontal" : "Vertical"}</td>
+      <td>${Math.round(item.x)}% × ${Math.round(item.y)}%</td>
+    </tr>
+  `).join("");
+
+  return `
+    <div style="text-align:center;margin-bottom:16pt;border:1pt solid #ddd;padding:8pt;border-radius:4pt;background:#fafafa;">
+      <img src="${vehicleImageUrl}" alt="${selectedVehicleLabel}" style="max-width:100%;max-height:280pt;object-fit:contain;" />
+      <div style="font-size:9pt;color:#888;margin-top:6pt;">${selectedVehicleLabel} — Blueprint Diagram</div>
+    </div>
+    <h2>Light Placement Summary</h2>
+    <p><strong>Vehicle:</strong> ${selectedVehicleLabel} &nbsp;&nbsp; <strong>Total Items:</strong> ${placedItems.length}</p>
+    <table>
+      <thead><tr><th>Category</th><th>Color</th><th>Size</th><th>Orientation</th><th>Position</th></tr></thead>
+      <tbody>${tableRows || "<tr><td colspan=\"5\" style=\"text-align:center;color:#999;\">No items placed</td></tr>"}</tbody>
+    </table>
+  `;
+}
+
+// ── Config Ref Generator ───────────────────────────────────────────────────────
+function makeConfigRef(): string {
+  const now = new Date();
+  const datePart = now.toISOString().slice(0, 10).replace(/-/g, "");
+  const msPart = String(now.getTime()).slice(-4);
+  return `UP-${datePart}-${msPart}`;
+}
+
 // ── Main Component ─────────────────────────────────────────────────────────────
 export default function CadBuilder() {
   const { toast } = useToast();
@@ -295,16 +330,42 @@ export default function CadBuilder() {
   // Zoom
   const [zoom, setZoom] = useState(1);
 
-  // Export dialog
+  // Export dialog (legacy print)
   const [showExport, setShowExport]       = useState(false);
   const [customerName, setCustomerName]   = useState("");
   const [exportNotes, setExportNotes]     = useState("");
   const [selectedCustId, setSelectedCustId] = useState("");
 
+  // Save Config dialog
+  const [showSaveConfig, setShowSaveConfig] = useState(false);
+  const [saveQuoteId, setSaveQuoteId]       = useState("");
+
   const { data: customers = [] } = useQuery<Customer[]>({
     queryKey: ["/api/customers"],
     queryFn: () => apiRequest("GET", "/api/customers").then(r => r.json()),
     enabled: showExport,
+  });
+
+  const { data: quotes = [] } = useQuery<Quote[]>({
+    queryKey: ["/api/quotes"],
+    queryFn: () => apiRequest("GET", "/api/quotes").then(r => r.json()),
+    enabled: showSaveConfig,
+  });
+
+  const saveConfigMutation = useMutation({
+    mutationFn: (quoteId: string) =>
+      apiRequest("PATCH", `/api/quotes/${quoteId}`, {
+        upfitConfig: JSON.stringify({ vehicle: vehicleKey, vehicleLabel: currentVehicle.label, items: vehicleItems }),
+      }).then(r => r.json()),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/quotes"] });
+      setShowSaveConfig(false);
+      setSaveQuoteId("");
+      toast({ title: "Config saved", description: "Upfit configuration saved to quote." });
+    },
+    onError: () => {
+      toast({ title: "Save failed", description: "Could not save configuration to quote.", variant: "destructive" });
+    },
   });
 
   const vehicleItems = items.filter(i => i.vehicleKey === vehicleKey);
@@ -337,12 +398,69 @@ export default function CadBuilder() {
     setSelectedId(null);
   }
 
+  // ── Branded Print ──────────────────────────────────────────────────────────
+  function handleBrandedPrint() {
+    const configRef = makeConfigRef();
+    const dateStr = new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+    printDocument({
+      title: "Upfit Configuration Report",
+      subtitle: `Config Ref: ${configRef}`,
+      meta: [
+        { label: "Vehicle", value: currentVehicle.label },
+        { label: "Date Generated", value: dateStr },
+        { label: "Config Ref", value: configRef },
+        { label: "Total Items", value: String(vehicleItems.length) },
+      ],
+      bodyHtml: buildUpfitBodyHtml(vehicleItems, currentVehicle.label, currentVehicle.image),
+      footer: "Chiefs Pursuit Surplus ERP · Upfit Configuration Report",
+      filename: `upfit-${vehicleKey}-${configRef}`,
+    });
+  }
+
+  // ── Branded Download ───────────────────────────────────────────────────────
+  function handleBrandedDownload() {
+    const configRef = makeConfigRef();
+    const dateStr = new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+    downloadDocument({
+      title: "Upfit Configuration Report",
+      subtitle: `Config Ref: ${configRef}`,
+      meta: [
+        { label: "Vehicle", value: currentVehicle.label },
+        { label: "Date Generated", value: dateStr },
+        { label: "Config Ref", value: configRef },
+        { label: "Total Items", value: String(vehicleItems.length) },
+      ],
+      bodyHtml: buildUpfitBodyHtml(vehicleItems, currentVehicle.label, currentVehicle.image),
+      footer: "Chiefs Pursuit Surplus ERP · Upfit Configuration Report",
+      filename: `upfit-${vehicleKey}-${configRef}`,
+    });
+  }
+
+  // ── Legacy Print (from export dialog) ─────────────────────────────────────
   function handlePrint() {
     const el = document.getElementById("cad-print-root");
     if (!el) return;
     el.style.display = "block";
     window.print();
     el.style.display = "none";
+  }
+
+  // ── Export JSON (developer) ────────────────────────────────────────────────
+  function handleExportJson() {
+    const payload = {
+      vehicle: vehicleKey,
+      vehicleLabel: currentVehicle.label,
+      items: vehicleItems,
+      exportedAt: new Date().toISOString(),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `upfit-${vehicleKey}-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast({ title: "JSON exported", description: "Configuration saved as JSON file." });
   }
 
   // Color swatch button
@@ -368,7 +486,7 @@ export default function CadBuilder() {
             <PenTool size={18} className="text-amber-400" /> Upfit Builder
           </h1>
           <p className="text-xs text-zinc-500 font-body mt-0.5">
-            Select color, size & orientation → click palette to place → drag to position
+            Select color, size &amp; orientation → click palette to place → drag to position
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -380,8 +498,43 @@ export default function CadBuilder() {
           <Button size="sm" variant="outline" className="border-white/10 text-zinc-400 h-8 text-xs font-body" onClick={clearVehicle} data-testid="btn-clear">
             Clear Vehicle
           </Button>
-          <Button size="sm" className="bg-amber-500 text-black hover:bg-amber-400 h-8 text-xs font-body font-semibold" onClick={() => setShowExport(true)} data-testid="btn-export">
-            <Printer size={13} className="mr-1.5" /> Export / Send to Customer
+          {/* Save Config to Quote */}
+          <Button
+            size="sm"
+            variant="outline"
+            className="border-amber-500/40 text-amber-400 hover:bg-amber-500/10 h-8 text-xs font-body"
+            onClick={() => setShowSaveConfig(true)}
+            data-testid="btn-save-config"
+          >
+            <Save size={13} className="mr-1.5" /> Save Config
+          </Button>
+          {/* Export JSON (developer) */}
+          <Button
+            size="sm"
+            variant="outline"
+            className="border-white/10 text-zinc-400 hover:text-white h-8 text-xs font-body"
+            onClick={handleExportJson}
+            data-testid="btn-export-json"
+          >
+            <FileJson size={13} className="mr-1.5" /> Export JSON
+          </Button>
+          {/* Print branded doc */}
+          <Button
+            size="sm"
+            className="bg-[#161624] border border-white/10 text-zinc-300 hover:bg-white/10 h-8 text-xs font-body"
+            onClick={handleBrandedPrint}
+            data-testid="btn-print-doc"
+          >
+            <Printer size={13} className="mr-1.5" /> Print
+          </Button>
+          {/* Download branded doc */}
+          <Button
+            size="sm"
+            className="bg-amber-500 text-black hover:bg-amber-400 h-8 text-xs font-body font-semibold"
+            onClick={handleBrandedDownload}
+            data-testid="btn-download-doc"
+          >
+            <Download size={13} className="mr-1.5" /> Download
           </Button>
         </div>
       </div>
@@ -513,7 +666,7 @@ export default function CadBuilder() {
         </div>
       </div>
 
-      {/* ── Export Dialog ── */}
+      {/* ── Export Dialog (legacy / send to customer) ── */}
       {showExport && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" data-testid="export-dialog">
           <div className="bg-[#161624] border border-white/10 rounded-xl p-6 w-[460px] max-w-full">
@@ -571,7 +724,55 @@ export default function CadBuilder() {
         </div>
       )}
 
-      {/* ── Print View (hidden) ── */}
+      {/* ── Save Config Dialog ── */}
+      {showSaveConfig && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" data-testid="save-config-dialog">
+          <div className="bg-[#161624] border border-white/10 rounded-xl p-6 w-[420px] max-w-full">
+            <div className="flex items-center justify-between mb-5">
+              <div>
+                <h3 className="text-sm font-bold font-display text-white">Save to Quote</h3>
+                <p className="text-xs text-zinc-500 font-body mt-0.5">Attach this upfit configuration to an existing quote</p>
+              </div>
+              <button onClick={() => { setShowSaveConfig(false); setSaveQuoteId(""); }} className="text-zinc-500 hover:text-white" data-testid="btn-close-save-config">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between text-xs text-zinc-500 font-body bg-white/3 rounded p-2">
+                <span>Vehicle: {currentVehicle.label}</span>
+                <span>{vehicleItems.length} item{vehicleItems.length !== 1 ? "s" : ""}</span>
+              </div>
+              <div>
+                <label className="text-xs text-zinc-400 font-body font-semibold block mb-1.5">Select Quote</label>
+                <select
+                  className="w-full bg-white/5 border border-white/10 rounded text-sm text-white font-body py-2 px-3"
+                  value={saveQuoteId}
+                  onChange={e => setSaveQuoteId(e.target.value)}
+                  data-testid="select-quote"
+                >
+                  <option value="">Select a quote...</option>
+                  {quotes.map(q => (
+                    <option key={q.id} value={String(q.id)}>
+                      {q.quoteNumber} {q.salesRep ? `— ${q.salesRep}` : ""} ({q.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Button
+                className="w-full bg-amber-500 text-black hover:bg-amber-400 font-body text-sm font-semibold disabled:opacity-50"
+                disabled={!saveQuoteId || saveConfigMutation.isPending}
+                onClick={() => saveConfigMutation.mutate(saveQuoteId)}
+                data-testid="btn-confirm-save-config"
+              >
+                <Save size={14} className="mr-2" />
+                {saveConfigMutation.isPending ? "Saving..." : "Save Configuration"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Print View (hidden, used by legacy Export dialog) ── */}
       <div id="cad-print-root" style={{ display: "none" }} className="bg-white text-black p-8">
         <h1 className="text-2xl font-bold mb-1">Chiefs Pursuit Surplus — Upfit Diagram</h1>
         <div className="text-sm mb-4 flex gap-6">

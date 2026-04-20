@@ -156,7 +156,7 @@ export default function PurchaseOrders() {
       <NewPODialog
         open={showNew}
         onClose={() => setShowNew(false)}
-        onSubmit={data => createMutation.mutate(data)}
+        onSubmit={(data: any) => createMutation.mutate(data)}
         isPending={createMutation.isPending}
         parts={parts}
       />

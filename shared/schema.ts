@@ -17,6 +17,23 @@ export const insertUserSchema = createInsertSchema(users).omit({ id: true, creat
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type User = typeof users.$inferSelect;
 
+// ── Vendors ──────────────────────────────────────────────────────────────────
+export const vendors = sqliteTable("vendors", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  contactName: text("contact_name"),
+  email: text("email"),
+  phone: text("phone"),
+  address: text("address"),
+  accountNumber: text("account_number"),
+  notes: text("notes"),
+  isActive: integer("is_active", { mode: "boolean" }).default(true),
+  createdAt: text("created_at").notNull().default(""),
+});
+export const insertVendorSchema = createInsertSchema(vendors).omit({ id: true, createdAt: true });
+export type InsertVendor = z.infer<typeof insertVendorSchema>;
+export type Vendor = typeof vendors.$inferSelect;
+
 // ── Customers ────────────────────────────────────────────────────────────────
 export const customers = sqliteTable("customers", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -89,18 +106,22 @@ export const parts = sqliteTable("parts", {
   partNumber: text("part_number").notNull(),
   description: text("description").notNull(),
   category: text("category"),
-  manufacturer: text("manufacturer"),
-  supplier: text("supplier"),
+  manufacturer: text("manufacturer"),  // maps to vendor name
+  supplier: text("supplier"),          // maps to vendor name
   unitOfMeasure: text("unit_of_measure").default("ea"),
   currentStock: real("current_stock").default(0),
   reorderPoint: real("reorder_point").default(0),
   reorderQty: real("reorder_qty").default(0),
   location: text("location"),
   costingMethod: text("costing_method").default("average"), // fifo | average
-  costPrice: real("cost_price").default(0),
-  sellPriceGovt: real("sell_price_govt").default(0),
-  sellPriceCommercial: real("sell_price_commercial").default(0),
+  // Renamed: costPrice → internalCost, sellPriceGovt/Commercial → price (single sell price)
+  costPrice: real("cost_price").default(0),       // kept column name for DB compat, labeled "Internal Cost" in UI
+  sellPriceGovt: real("sell_price_govt").default(0), // kept for compat, but primary "Price" in UI
+  sellPriceCommercial: real("sell_price_commercial").default(0), // kept for compat, hidden in UI
   sellPriceRetail: real("sell_price_retail").default(0),
+  // Margin / markup (stored as percentages, e.g. 30 = 30%)
+  marginPct: real("margin_pct").default(0),
+  markupPct: real("markup_pct").default(0),
   createdAt: text("created_at").notNull().default(""),
   // FIFO cost layer history stored as JSON: [{ qty, unitCost, date }]
   costLayers: text("cost_layers").notNull().default("[]"),
@@ -139,10 +160,16 @@ export const quotes = sqliteTable("quotes", {
   estimatedHours: real("estimated_hours").default(0),
   approvedBy: text("approved_by"),
   notes: text("notes"),
-  lineItems: text("line_items").notNull().default("[]"), // JSON
-  fees: text("fees").notNull().default("[]"), // JSON
+  lineItems: text("line_items").notNull().default("[]"), // JSON: [{partId,partNumber,description,qty,unitPrice,discount,discountType,lineTotal,installHrs,techNotes}]
+  fees: text("fees").notNull().default("[]"), // JSON: [{id,feeType,feeKind,calculationType,value,amount,isFixed,canRemove}]
   upfitConfig: text("upfit_config").default(""), // JSON: saved upfit builder diagram config
   customerId: integer("customer_id"),
+  // Payment tracking
+  downPayment: real("down_payment").default(0),
+  downPaymentDate: text("down_payment_date"),
+  downPaymentNote: text("down_payment_note"),
+  payments: text("payments").notNull().default("[]"), // JSON: [{id,amount,date,method,note}]
+  balanceDue: real("balance_due").default(0),
   createdAt: text("created_at").notNull().default(""),
   archivedAt: text("archived_at"),
 });
@@ -164,6 +191,7 @@ export const workOrders = sqliteTable("work_orders", {
   notes: text("notes"),
   partsManifest: text("parts_manifest").default("[]"), // JSON: [{partId, partNumber, description, qty, notes}]
   upfitConfig: text("upfit_config").default(""), // JSON: copied from quote upfit builder config
+  attachedQuoteId: integer("attached_quote_id"), // quote linked to this WO (for PDF attachment)
   // Cost tracking for reporting
   partsCost: real("parts_cost").default(0),
   laborCost: real("labor_cost").default(0),
@@ -208,6 +236,12 @@ export const timeEntries = sqliteTable("time_entries", {
   clockOut: text("clock_out"),
   hoursWorked: real("hours_worked").default(0),
   notes: text("notes"),
+  // Geofence
+  clockInLat: real("clock_in_lat"),
+  clockInLng: real("clock_in_lng"),
+  clockOutLat: real("clock_out_lat"),
+  clockOutLng: real("clock_out_lng"),
+  geofenceStatus: text("geofence_status").default("unknown"), // inside | outside | unknown
   createdAt: text("created_at").notNull().default(""),
 });
 export const insertTimeEntrySchema = createInsertSchema(timeEntries).omit({ id: true, createdAt: true });

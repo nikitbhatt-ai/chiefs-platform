@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import { eq, desc, sql, and } from "drizzle-orm";
 import {
   users, customers, contacts, deals, parts, preBuildTemplates, quotes, workOrders, agentLogs, purchaseOrders, timeEntries, leads,
-  vehicles, partCostHistory, notes, qcChecklists, dealCommunications,
+  vehicles, partCostHistory, notes, qcChecklists, dealCommunications, vendors,
   type User, type InsertUser,
   type Customer, type InsertCustomer,
   type Contact, type InsertContact,
@@ -21,6 +21,7 @@ import {
   type Note, type InsertNote,
   type QcChecklist, type InsertQcChecklist,
   type DealComm, type InsertDealComm,
+  type Vendor, type InsertVendor,
 } from "@shared/schema";
 
 const sqlite = new Database("chiefs_erp.db");
@@ -277,6 +278,35 @@ try { sqlite.exec(`ALTER TABLE work_orders ADD COLUMN archived_at TEXT`); } catc
 try { sqlite.exec(`ALTER TABLE parts ADD COLUMN archived_at TEXT`); } catch {}
 try { sqlite.exec(`ALTER TABLE vehicles ADD COLUMN archived_at TEXT`); } catch {}
 
+// Sprint migrations — vendors, payments, geofence, pricing fields
+try { sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS vendors (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    contact_name TEXT,
+    email TEXT,
+    phone TEXT,
+    address TEXT,
+    account_number TEXT,
+    notes TEXT,
+    is_active INTEGER DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT ''
+  )
+`); } catch {}
+try { sqlite.exec(`ALTER TABLE parts ADD COLUMN margin_pct REAL DEFAULT 0`); } catch {}
+try { sqlite.exec(`ALTER TABLE parts ADD COLUMN markup_pct REAL DEFAULT 0`); } catch {}
+try { sqlite.exec(`ALTER TABLE quotes ADD COLUMN down_payment REAL DEFAULT 0`); } catch {}
+try { sqlite.exec(`ALTER TABLE quotes ADD COLUMN down_payment_date TEXT`); } catch {}
+try { sqlite.exec(`ALTER TABLE quotes ADD COLUMN down_payment_note TEXT`); } catch {}
+try { sqlite.exec(`ALTER TABLE quotes ADD COLUMN payments TEXT NOT NULL DEFAULT '[]'`); } catch {}
+try { sqlite.exec(`ALTER TABLE quotes ADD COLUMN balance_due REAL DEFAULT 0`); } catch {}
+try { sqlite.exec(`ALTER TABLE work_orders ADD COLUMN attached_quote_id INTEGER`); } catch {}
+try { sqlite.exec(`ALTER TABLE time_entries ADD COLUMN clock_in_lat REAL`); } catch {}
+try { sqlite.exec(`ALTER TABLE time_entries ADD COLUMN clock_in_lng REAL`); } catch {}
+try { sqlite.exec(`ALTER TABLE time_entries ADD COLUMN clock_out_lat REAL`); } catch {}
+try { sqlite.exec(`ALTER TABLE time_entries ADD COLUMN clock_out_lng REAL`); } catch {}
+try { sqlite.exec(`ALTER TABLE time_entries ADD COLUMN geofence_status TEXT DEFAULT 'unknown'`); } catch {}
+
 function now() {
   return new Date().toISOString();
 }
@@ -310,6 +340,13 @@ export interface IStorage {
   getDealComms(dealId: number): DealComm[];
   createDealComm(data: InsertDealComm): DealComm;
   deleteDealComm(id: number): void;
+
+  // Vendors
+  getVendors(): Vendor[];
+  getVendor(id: number): Vendor | undefined;
+  createVendor(data: InsertVendor): Vendor;
+  updateVendor(id: number, data: Partial<InsertVendor>): Vendor | undefined;
+  deleteVendor(id: number): void;
 
   // Parts
   getParts(includeArchived?: boolean): Part[];
@@ -481,6 +518,23 @@ export class Storage implements IStorage {
   }
   deleteDealComm(id: number): void {
     db.delete(dealCommunications).where(eq(dealCommunications.id, id)).run();
+  }
+
+  // Vendors
+  getVendors(): Vendor[] {
+    return db.select().from(vendors).orderBy(vendors.name).all();
+  }
+  getVendor(id: number): Vendor | undefined {
+    return db.select().from(vendors).where(eq(vendors.id, id)).get();
+  }
+  createVendor(data: InsertVendor): Vendor {
+    return db.insert(vendors).values({ ...data, createdAt: now() }).returning().get();
+  }
+  updateVendor(id: number, data: Partial<InsertVendor>): Vendor | undefined {
+    return db.update(vendors).set(data).where(eq(vendors.id, id)).returning().get();
+  }
+  deleteVendor(id: number): void {
+    db.delete(vendors).where(eq(vendors.id, id)).run();
   }
 
   // Parts

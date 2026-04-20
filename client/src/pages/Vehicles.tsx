@@ -506,7 +506,7 @@ export default function Vehicles() {
     const matchStatus = statusFilter === "all" || v.status === statusFilter;
     const q = search.toLowerCase();
     const matchSearch = !search || [v.vin, v.make, v.model, v.year, v.stockNumber || "", v.color || ""]
-      .some(s => s.toLowerCase().includes(q));
+      .some(s => (s || "").toLowerCase().includes(q));
     return matchZone && matchStatus && matchSearch;
   });
 

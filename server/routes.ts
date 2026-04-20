@@ -1,7 +1,7 @@
 import type { Express } from "express";
 import type { Server } from "http";
 import { storage } from "./storage";
-import { insertCustomerSchema, insertDealSchema, insertPartSchema, insertQuoteSchema, insertWorkOrderSchema, insertAgentLogSchema, insertContactSchema, insertTemplateSchema, insertPurchaseOrderSchema, insertTimeEntrySchema, insertUserSchema, insertLeadSchema, insertVehicleSchema, insertPartCostHistorySchema, insertNoteSchema, insertQcChecklistSchema, insertDealCommSchema } from "@shared/schema";
+import { insertCustomerSchema, insertDealSchema, insertPartSchema, insertQuoteSchema, insertWorkOrderSchema, insertAgentLogSchema, insertContactSchema, insertTemplateSchema, insertPurchaseOrderSchema, insertTimeEntrySchema, insertUserSchema, insertLeadSchema, insertVehicleSchema, insertPartCostHistorySchema, insertNoteSchema, insertQcChecklistSchema, insertDealCommSchema, insertVendorSchema } from "@shared/schema";
 import { XMLParser } from "fast-xml-parser";
 
 // ── ADF/XML Lead Parser ───────────────────────────────────────────────────────
@@ -193,6 +193,23 @@ export function registerRoutes(httpServer: Server, app: Express) {
     res.json(updated);
   });
 
+  // Vendors
+  app.get("/api/vendors", (_req, res) => res.json(storage.getVendors()));
+  app.post("/api/vendors", (req, res) => {
+    const parsed = insertVendorSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.message });
+    res.status(201).json(storage.createVendor(parsed.data));
+  });
+  app.patch("/api/vendors/:id", (req, res) => {
+    const updated = storage.updateVendor(Number(req.params.id), req.body);
+    if (!updated) return res.status(404).json({ message: "Not found" });
+    res.json(updated);
+  });
+  app.delete("/api/vendors/:id", (req, res) => {
+    storage.deleteVendor(Number(req.params.id));
+    res.json({ success: true });
+  });
+
   // Deal Communications
   app.get("/api/deals/:id/comms", (req, res) => {
     res.json(storage.getDealComms(Number(req.params.id)));
@@ -370,8 +387,15 @@ export function registerRoutes(httpServer: Server, app: Express) {
     const updated = storage.updateTimeEntry(Number(req.params.id), {
       clockOut,
       hoursWorked: Math.round(hoursWorked * 100) / 100,
+      clockOutLat: req.body.lat ?? null,
+      clockOutLng: req.body.lng ?? null,
     });
     res.json(updated);
+  });
+
+  // Geofence config (static for now — admin view)
+  app.get("/api/geofence-config", (_req, res) => {
+    res.json({ lat: 32.7767, lng: -96.7970, radiusMiles: 0.25, locationLabel: "Dallas, TX" });
   });
 
   // ── VIN Decoder ──────────────────────────────────────────────────────

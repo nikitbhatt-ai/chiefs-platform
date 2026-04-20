@@ -1,39 +1,415 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Users, Building2, TrendingUp, Plus, ChevronRight, Phone, Mail, Car, Search, Loader2, Zap, MessageSquare } from "lucide-react";
+import {
+  Users, Building2, TrendingUp, Plus, Phone, Mail, Car, Search,
+  Loader2, Zap, MessageSquare, X, ChevronRight, Phone as PhoneIcon,
+  Mail as MailIcon, User as UserIcon, FileText, Clock, Trash2,
+  ChevronDown, ChevronUp, CalendarClock,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import NotesPanel from "@/components/NotesPanel";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useForm } from "react-hook-form";
 import { useToast } from "@/hooks/use-toast";
-import type { Customer, Deal } from "@shared/schema";
+import type { Customer, Deal, Quote } from "@shared/schema";
 
+// ── Types ──────────────────────────────────────────────────────────────────────
+interface DealComm {
+  id: number;
+  dealId: number;
+  agentName: string;
+  type: string;
+  lastContactDate: string;
+  message: string;
+  createdAt: string;
+}
+
+// ── Constants ──────────────────────────────────────────────────────────────────
 const dealStages = [
-  { value: "prospect", label: "Prospect", color: "bg-zinc-500/15 text-zinc-400" },
-  { value: "quote_sent", label: "Quote Sent", color: "bg-blue-500/15 text-blue-400" },
-  { value: "po_received", label: "PO Received", color: "bg-amber-500/15 text-amber-400" },
-  { value: "in_production", label: "In Production", color: "bg-violet-500/15 text-violet-400" },
-  { value: "delivered", label: "Delivered", color: "bg-emerald-500/15 text-emerald-400" },
-  { value: "lost", label: "Lost", color: "bg-red-500/15 text-red-400" },
+  { value: "prospect",      label: "Prospect",     color: "bg-zinc-500/15 text-zinc-400" },
+  { value: "quote_sent",    label: "Quote Sent",   color: "bg-blue-500/15 text-blue-400" },
+  { value: "po_received",   label: "PO Received",  color: "bg-amber-500/15 text-amber-400" },
+  { value: "in_production", label: "In Production",color: "bg-violet-500/15 text-violet-400" },
+  { value: "delivered",     label: "Delivered",    color: "bg-emerald-500/15 text-emerald-400" },
+  { value: "lost",          label: "Lost",         color: "bg-red-500/15 text-red-400" },
+];
+
+const commTypes = [
+  { value: "call",      label: "Phone Call",  icon: "📞" },
+  { value: "email",     label: "Email",       icon: "📧" },
+  { value: "in_person", label: "In Person",   icon: "🤝" },
+  { value: "note",      label: "Internal Note", icon: "📝" },
 ];
 
 const typeColors: Record<string, string> = {
   government: "bg-blue-500/15 text-blue-400",
-  commercial: "bg-amber-500/15 text-amber-400",
-  retail: "bg-zinc-500/15 text-zinc-400",
+  commercial:  "bg-amber-500/15 text-amber-400",
+  retail:      "bg-zinc-500/15 text-zinc-400",
 };
 
+function commTypeIcon(type: string) {
+  return commTypes.find(t => t.value === type)?.icon ?? "📝";
+}
+function commTypeLabel(type: string) {
+  return commTypes.find(t => t.value === type)?.label ?? type;
+}
+
+function formatDate(iso: string) {
+  if (!iso) return "—";
+  try { return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); } catch { return iso; }
+}
+function formatDateTime(iso: string) {
+  if (!iso) return "—";
+  try { return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); } catch { return iso; }
+}
+
+// ── Deal Detail Drawer ─────────────────────────────────────────────────────────
+function DealDrawer({
+  deal, customer, onClose, users,
+}: {
+  deal: Deal;
+  customer: Customer | undefined;
+  onClose: () => void;
+  users: { displayName: string; username: string }[];
+}) {
+  const { toast } = useToast();
+  const [commOpen, setCommOpen] = useState(true);
+  const stage = dealStages.find(s => s.value === deal.stage);
+
+  // Quotes linked to this deal's customer
+  const { data: quotes = [] } = useQuery<Quote[]>({
+    queryKey: ["/api/quotes"],
+    queryFn: () => apiRequest("GET", "/api/quotes").then(r => r.json()),
+  });
+  const dealQuotes = quotes.filter(q => q.customerId === deal.customerId);
+
+  // Communications
+  const { data: comms = [], isLoading: commsLoading } = useQuery<DealComm[]>({
+    queryKey: ["/api/deals", deal.id, "comms"],
+    queryFn: () => apiRequest("GET", `/api/deals/${deal.id}/comms`).then(r => r.json()),
+  });
+
+  const addCommMutation = useMutation({
+    mutationFn: (data: any) => apiRequest("POST", `/api/deals/${deal.id}/comms`, data).then(r => r.json()),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/deals", deal.id, "comms"] });
+      resetComm();
+      toast({ title: "Communication logged" });
+    },
+  });
+
+  const deleteCommMutation = useMutation({
+    mutationFn: (commId: number) => apiRequest("DELETE", `/api/deals/comms/${commId}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/deals", deal.id, "comms"] }),
+  });
+
+  const updateDealMutation = useMutation({
+    mutationFn: (data: Partial<Deal>) => apiRequest("PATCH", `/api/deals/${deal.id}`, data).then(r => r.json()),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/deals"] });
+      toast({ title: "Deal updated" });
+    },
+  });
+
+  const { register: regComm, handleSubmit: handleComm, reset: resetComm, setValue: setCommVal, watch: watchComm } = useForm({
+    defaultValues: { agentName: "", type: "call", lastContactDate: new Date().toISOString().split("T")[0], message: "" },
+  });
+
+  function submitComm(data: any) {
+    if (!data.agentName || !data.message) {
+      toast({ title: "Fill in agent name and message", variant: "destructive" });
+      return;
+    }
+    addCommMutation.mutate(data);
+  }
+
+  // Latest comm
+  const latestComm = comms[0];
+
+  return (
+    <Sheet open onOpenChange={v => { if (!v) onClose(); }}>
+      <SheetContent
+        side="right"
+        className="bg-[#0e0e1a] border-l border-white/8 text-white w-full max-w-[640px] p-0 overflow-y-auto"
+        data-testid="deal-drawer"
+      >
+        {/* Header */}
+        <div className="sticky top-0 z-10 bg-[#0e0e1a] border-b border-white/8 px-6 py-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 mb-0.5">
+                <span className="text-amber-400 font-display font-bold text-base">Deal #{deal.id}</span>
+                {stage && <span className={`badge-status text-[10px] ${stage.color}`}>{stage.label}</span>}
+              </div>
+              <div className="text-xs text-zinc-500 font-body">
+                {customer?.name || "Unknown Customer"}
+                {deal.vehicleYear || deal.vehicleMake
+                  ? ` · ${[deal.vehicleYear, deal.vehicleMake, deal.vehicleModel].filter(Boolean).join(" ")}`
+                  : ""}
+              </div>
+            </div>
+            <button onClick={onClose} className="text-zinc-500 hover:text-white mt-0.5" data-testid="btn-close-drawer"><X size={16} /></button>
+          </div>
+        </div>
+
+        <div className="px-6 py-5 space-y-5">
+          {/* Deal Info Grid */}
+          <div className="grid grid-cols-2 gap-3">
+            {/* Stage */}
+            <div className="bg-[#161624] border border-white/5 rounded-lg p-3">
+              <label className="text-[10px] text-zinc-500 font-body uppercase tracking-wider block mb-1.5">Stage</label>
+              <Select
+                value={deal.stage}
+                onValueChange={val => updateDealMutation.mutate({ stage: val })}
+              >
+                <SelectTrigger className="h-8 text-xs border-white/10 bg-white/5 font-body w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {dealStages.map(s => <SelectItem key={s.value} value={s.value} className="text-xs font-body">{s.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Assigned To */}
+            <div className="bg-[#161624] border border-white/5 rounded-lg p-3">
+              <label className="text-[10px] text-zinc-500 font-body uppercase tracking-wider block mb-1.5">Assigned To</label>
+              <Select
+                value={(deal as any).assignedTo || ""}
+                onValueChange={val => updateDealMutation.mutate({ assignedTo: val } as any)}
+              >
+                <SelectTrigger className="h-8 text-xs border-white/10 bg-white/5 font-body w-full">
+                  <SelectValue placeholder="Unassigned" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="" className="text-xs font-body">Unassigned</SelectItem>
+                  {users.map(u => <SelectItem key={u.username} value={u.displayName} className="text-xs font-body">{u.displayName}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Sales Rep */}
+            <div className="bg-[#161624] border border-white/5 rounded-lg p-3">
+              <label className="text-[10px] text-zinc-500 font-body uppercase tracking-wider block mb-1.5">Sales Rep</label>
+              <div className="text-sm text-white font-body">{deal.salesRep || <span className="text-zinc-600">—</span>}</div>
+            </div>
+
+            {/* VIN */}
+            <div className="bg-[#161624] border border-white/5 rounded-lg p-3">
+              <label className="text-[10px] text-zinc-500 font-body uppercase tracking-wider block mb-1.5">VIN</label>
+              <div className="text-xs text-zinc-300 font-mono">{deal.vin || <span className="text-zinc-600 font-body">—</span>}</div>
+            </div>
+          </div>
+
+          {/* Latest Communication Banner */}
+          {latestComm && (
+            <div className="bg-[#1a1a2e] border border-amber-500/20 rounded-lg p-3">
+              <div className="flex items-center gap-2 mb-1.5">
+                <CalendarClock size={12} className="text-amber-400" />
+                <span className="text-[10px] text-amber-400 font-body font-semibold uppercase tracking-wider">Latest Update</span>
+                <span className="text-[10px] text-zinc-600 font-body ml-auto">{formatDate(latestComm.lastContactDate)}</span>
+              </div>
+              <div className="text-xs text-zinc-300 font-body leading-relaxed">{latestComm.message}</div>
+              <div className="flex items-center gap-2 mt-1.5">
+                <span className="text-[10px] text-zinc-500 font-body">{commTypeIcon(latestComm.type)} {commTypeLabel(latestComm.type)}</span>
+                <span className="text-zinc-700">·</span>
+                <span className="text-[10px] text-zinc-500 font-body">{latestComm.agentName}</span>
+              </div>
+            </div>
+          )}
+
+          {/* Quotes / Estimates */}
+          <div className="bg-[#161624] border border-white/5 rounded-lg overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-white/5 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FileText size={13} className="text-zinc-500" />
+                <span className="text-xs font-semibold font-body text-zinc-300">Estimates / Quotes</span>
+              </div>
+              <span className="text-[10px] text-zinc-600 font-body">{dealQuotes.length} linked</span>
+            </div>
+            {dealQuotes.length === 0 ? (
+              <div className="px-4 py-4 text-xs text-zinc-600 font-body">No quotes linked to this customer yet</div>
+            ) : (
+              <div className="divide-y divide-white/5">
+                {dealQuotes.map(q => (
+                  <div key={q.id} className="px-4 py-2.5 flex items-center justify-between hover:bg-white/3 transition-colors" data-testid={`quote-row-${q.id}`}>
+                    <div>
+                      <div className="text-xs font-semibold text-white font-body">Quote #{q.id}</div>
+                      <div className="text-[10px] text-zinc-600 font-body">{formatDate(q.createdAt)}</div>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <div className="text-right">
+                        <div className="text-xs font-semibold text-amber-400 font-body">
+                          ${((q.totalPrice as number) || 0).toLocaleString()}
+                        </div>
+                        <div className="text-[10px] text-zinc-600 font-body capitalize">{q.status}</div>
+                      </div>
+                      <span className={`badge-status text-[10px] ${
+                        q.status === "approved" ? "bg-emerald-500/15 text-emerald-400" :
+                        q.status === "sent" ? "bg-blue-500/15 text-blue-400" :
+                        "bg-zinc-500/15 text-zinc-400"
+                      }`}>{q.status}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Communications Log */}
+          <div className="bg-[#161624] border border-white/5 rounded-lg overflow-hidden">
+            {/* Collapsible header */}
+            <button
+              className="w-full px-4 py-2.5 border-b border-white/5 flex items-center justify-between hover:bg-white/3 transition-colors"
+              onClick={() => setCommOpen(v => !v)}
+              data-testid="btn-toggle-comms"
+            >
+              <div className="flex items-center gap-2">
+                <MessageSquare size={13} className="text-zinc-500" />
+                <span className="text-xs font-semibold font-body text-zinc-300">Customer Communications</span>
+                <span className="text-[10px] bg-amber-500/20 text-amber-400 rounded-full px-1.5 py-0.5 font-body font-semibold">{comms.length}</span>
+              </div>
+              {commOpen ? <ChevronUp size={13} className="text-zinc-500" /> : <ChevronDown size={13} className="text-zinc-500" />}
+            </button>
+
+            {commOpen && (
+              <>
+                {/* Add new communication form */}
+                <form onSubmit={handleComm(submitComm)} className="px-4 py-3 border-b border-white/5 bg-white/2 space-y-2.5">
+                  <div className="text-[10px] text-zinc-500 font-body uppercase tracking-wider mb-1">Log Communication</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] text-zinc-500 font-body block mb-1">Agent Name *</label>
+                      <input
+                        {...regComm("agentName")}
+                        placeholder="Your name"
+                        className="w-full bg-white/5 border border-white/10 rounded text-xs text-white font-body py-1.5 px-2.5 placeholder:text-zinc-600 focus:outline-none focus:border-amber-500/50"
+                        data-testid="input-comm-agent"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-zinc-500 font-body block mb-1">Contact Date *</label>
+                      <input
+                        type="date"
+                        {...regComm("lastContactDate")}
+                        className="w-full bg-white/5 border border-white/10 rounded text-xs text-white font-body py-1.5 px-2.5 focus:outline-none focus:border-amber-500/50"
+                        data-testid="input-comm-date"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-zinc-500 font-body block mb-1">Type</label>
+                    <div className="flex gap-1.5 flex-wrap">
+                      {commTypes.map(ct => (
+                        <button
+                          key={ct.value}
+                          type="button"
+                          className={`px-2 py-1 rounded text-[10px] font-body font-semibold transition-colors ${
+                            watchComm("type") === ct.value
+                              ? "bg-amber-500 text-black"
+                              : "bg-white/5 text-zinc-400 hover:bg-white/10"
+                          }`}
+                          onClick={() => setCommVal("type", ct.value)}
+                          data-testid={`comm-type-${ct.value}`}
+                        >
+                          {ct.icon} {ct.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-zinc-500 font-body block mb-1">Message / Update *</label>
+                    <textarea
+                      {...regComm("message")}
+                      placeholder="What was discussed? Any hold ups, next steps, status updates..."
+                      rows={3}
+                      className="w-full bg-white/5 border border-white/10 rounded text-xs text-white font-body py-1.5 px-2.5 placeholder:text-zinc-600 focus:outline-none focus:border-amber-500/50 resize-none"
+                      data-testid="textarea-comm-message"
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    className="w-full bg-amber-500 text-black hover:bg-amber-400 font-body text-xs font-semibold h-8"
+                    disabled={addCommMutation.isPending}
+                    data-testid="btn-submit-comm"
+                  >
+                    {addCommMutation.isPending ? <Loader2 size={13} className="animate-spin" /> : "Log Communication"}
+                  </Button>
+                </form>
+
+                {/* Log entries */}
+                {commsLoading ? (
+                  <div className="px-4 py-4 text-xs text-zinc-600 font-body flex items-center gap-2"><Loader2 size={12} className="animate-spin" />Loading...</div>
+                ) : comms.length === 0 ? (
+                  <div className="px-4 py-4 text-xs text-zinc-600 font-body">No communications logged yet</div>
+                ) : (
+                  <div className="divide-y divide-white/5 max-h-80 overflow-y-auto">
+                    {comms.map(c => (
+                      <div key={c.id} className="px-4 py-3 hover:bg-white/2 transition-colors group" data-testid={`comm-entry-${c.id}`}>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm">{commTypeIcon(c.type)}</span>
+                            <span className="text-xs font-semibold text-white font-body">{c.agentName}</span>
+                            <span className={`badge-status text-[10px] ${
+                              c.type === "call" ? "bg-blue-500/15 text-blue-400" :
+                              c.type === "email" ? "bg-violet-500/15 text-violet-400" :
+                              c.type === "in_person" ? "bg-emerald-500/15 text-emerald-400" :
+                              "bg-zinc-500/15 text-zinc-400"
+                            }`}>{commTypeLabel(c.type)}</span>
+                          </div>
+                          <div className="flex items-center gap-2 flex-shrink-0">
+                            <div className="flex items-center gap-1 text-[10px] text-zinc-600 font-body">
+                              <Clock size={9} />
+                              {formatDate(c.lastContactDate)}
+                            </div>
+                            <button
+                              className="opacity-0 group-hover:opacity-100 text-zinc-600 hover:text-red-400 transition-all"
+                              onClick={() => deleteCommMutation.mutate(c.id)}
+                              data-testid={`btn-delete-comm-${c.id}`}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </div>
+                        <p className="text-xs text-zinc-400 font-body mt-1.5 leading-relaxed">{c.message}</p>
+                        <div className="text-[10px] text-zinc-700 font-body mt-1">Logged {formatDateTime(c.createdAt)}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Deal Notes */}
+          <div className="bg-[#161624] border border-white/5 rounded-lg p-4">
+            <div className="flex items-center gap-2 mb-3">
+              <MessageSquare size={13} className="text-zinc-500" />
+              <span className="text-xs font-semibold font-body text-zinc-300">Internal Notes</span>
+            </div>
+            <NotesPanel entityType="deal" entityId={deal.id} />
+          </div>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+// ── Main CRM Page ──────────────────────────────────────────────────────────────
 export default function CRM() {
-  const [tab, setTab] = useState<"customers" | "deals">("customers");
-  const [search, setSearch] = useState("");
+  const [tab, setTab]               = useState<"customers" | "deals">("customers");
+  const [search, setSearch]         = useState("");
   const [showNewCustomer, setShowNewCustomer] = useState(false);
-  const [showNewDeal, setShowNewDeal] = useState(false);
-  const [notesCustomer, setNotesCustomer] = useState<Customer | null>(null);
+  const [showNewDeal, setShowNewDeal]         = useState(false);
+  const [notesCustomer, setNotesCustomer]     = useState<Customer | null>(null);
+  const [selectedDeal, setSelectedDeal]       = useState<Deal | null>(null);
   const { toast } = useToast();
 
   const { data: customers = [], isLoading: custLoading } = useQuery<Customer[]>({
@@ -45,6 +421,13 @@ export default function CRM() {
     queryKey: ["/api/deals"],
     queryFn: () => apiRequest("GET", "/api/deals").then(r => r.json()),
   });
+
+  const { data: users = [] } = useQuery<{ id: number; displayName: string; username: string; role: string }[]>({
+    queryKey: ["/api/users"],
+    queryFn: () => apiRequest("GET", "/api/users").then(r => r.json()),
+  });
+
+  const salesUsers = users.filter(u => u.role === "sales" || u.role === "admin");
 
   const createCustomerMutation = useMutation({
     mutationFn: (data: any) => apiRequest("POST", "/api/customers", data).then(r => r.json()),
@@ -67,10 +450,9 @@ export default function CRM() {
   });
 
   const updateDealMutation = useMutation({
-    mutationFn: ({ id, data }: { id: number; data: any }) => apiRequest("PATCH", `/api/deals/${id}`, data).then(r => r.json()),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/deals"] });
-    },
+    mutationFn: ({ id, data }: { id: number; data: any }) =>
+      apiRequest("PATCH", `/api/deals/${id}`, data).then(r => r.json()),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/deals"] }),
   });
 
   const filteredCustomers = customers.filter(c =>
@@ -84,15 +466,21 @@ export default function CRM() {
       (d.vehicleMake || "").toLowerCase().includes(search.toLowerCase()) ||
       (d.vehicleModel || "").toLowerCase().includes(search.toLowerCase()) ||
       (c?.name || "").toLowerCase().includes(search.toLowerCase()) ||
-      (d.vin || "").toLowerCase().includes(search.toLowerCase())
+      (d.vin || "").toLowerCase().includes(search.toLowerCase()) ||
+      (d.salesRep || "").toLowerCase().includes(search.toLowerCase()) ||
+      ((d as any).assignedTo || "").toLowerCase().includes(search.toLowerCase())
     );
   });
 
-  // Pipeline counts
   const pipelineByStage = dealStages.map(s => ({
     ...s,
     count: deals.filter(d => d.stage === s.value).length,
   }));
+
+  // Keep selected deal in sync with latest data after updates
+  const liveSelectedDeal = selectedDeal
+    ? (deals.find(d => d.id === selectedDeal.id) ?? selectedDeal)
+    : null;
 
   return (
     <div className="p-6 space-y-5">
@@ -115,7 +503,7 @@ export default function CRM() {
       {/* Pipeline Overview */}
       <div className="grid grid-cols-6 gap-2">
         {pipelineByStage.map(s => (
-          <div key={s.value} className="bg-[#161624] border border-white/5 rounded-lg p-3 text-center">
+          <div key={s.value} className="bg-[#161624] border border-white/5 rounded-lg p-3 text-center cursor-pointer hover:border-white/10 transition-colors" onClick={() => { setTab("deals"); setSearch(""); }}>
             <div className="text-2xl font-bold font-display text-white">{s.count}</div>
             <div className="text-xs font-body mt-0.5">
               <span className={`badge-status ${s.color}`}>{s.label}</span>
@@ -172,9 +560,9 @@ export default function CRM() {
             </thead>
             <tbody>
               {custLoading ? (
-                <tr><td colSpan={5} className="px-4 py-8 text-center text-zinc-600 text-sm font-body">Loading...</td></tr>
+                <tr><td colSpan={6} className="px-4 py-8 text-center text-zinc-600 text-sm font-body">Loading...</td></tr>
               ) : filteredCustomers.length === 0 ? (
-                <tr><td colSpan={5} className="px-4 py-8 text-center text-zinc-600 text-sm font-body">No customers found</td></tr>
+                <tr><td colSpan={6} className="px-4 py-8 text-center text-zinc-600 text-sm font-body">No customers found</td></tr>
               ) : filteredCustomers.map(c => (
                 <tr key={c.id} className="border-b border-white/5 hover:bg-white/3 transition-colors" data-testid={`customer-row-${c.id}`}>
                   <td className="px-4 py-3">
@@ -189,9 +577,7 @@ export default function CRM() {
                     </div>
                   </td>
                   <td className="px-4 py-3">
-                    <span className={`badge-status ${typeColors[c.type] || "bg-zinc-500/15 text-zinc-400"}`}>
-                      {c.type}
-                    </span>
+                    <span className={`badge-status ${typeColors[c.type] || "bg-zinc-500/15 text-zinc-400"}`}>{c.type}</span>
                   </td>
                   <td className="px-4 py-3">
                     <div className="space-y-0.5">
@@ -230,23 +616,30 @@ export default function CRM() {
                 <th className="text-left px-4 py-2.5 text-xs text-zinc-500 font-semibold font-body">Deal</th>
                 <th className="text-left px-4 py-2.5 text-xs text-zinc-500 font-semibold font-body">Customer</th>
                 <th className="text-left px-4 py-2.5 text-xs text-zinc-500 font-semibold font-body">Vehicle</th>
+                <th className="text-left px-4 py-2.5 text-xs text-zinc-500 font-semibold font-body">Assigned To</th>
                 <th className="text-left px-4 py-2.5 text-xs text-zinc-500 font-semibold font-body">Sales Rep</th>
                 <th className="text-left px-4 py-2.5 text-xs text-zinc-500 font-semibold font-body">Stage</th>
+                <th className="px-4 py-2.5"></th>
               </tr>
             </thead>
             <tbody>
               {dealLoading ? (
-                <tr><td colSpan={5} className="px-4 py-8 text-center text-zinc-600 text-sm font-body">Loading...</td></tr>
+                <tr><td colSpan={7} className="px-4 py-8 text-center text-zinc-600 text-sm font-body">Loading...</td></tr>
               ) : filteredDeals.length === 0 ? (
-                <tr><td colSpan={5} className="px-4 py-8 text-center text-zinc-600 text-sm font-body">No deals found</td></tr>
+                <tr><td colSpan={7} className="px-4 py-8 text-center text-zinc-600 text-sm font-body">No deals found</td></tr>
               ) : filteredDeals.map(deal => {
                 const customer = customers.find(c => c.id === deal.customerId);
                 const stage = dealStages.find(s => s.value === deal.stage);
                 return (
-                  <tr key={deal.id} className="border-b border-white/5 hover:bg-white/3 transition-colors" data-testid={`deal-row-${deal.id}`}>
+                  <tr
+                    key={deal.id}
+                    className="border-b border-white/5 hover:bg-white/3 transition-colors cursor-pointer"
+                    onClick={() => setSelectedDeal(deal)}
+                    data-testid={`deal-row-${deal.id}`}
+                  >
                     <td className="px-4 py-3">
                       <div className="text-sm font-semibold text-amber-400 font-display">Deal #{deal.id}</div>
-                      {deal.vin && <div className="text-xs text-zinc-600 font-body">VIN: {deal.vin}</div>}
+                      {deal.vin && <div className="text-xs text-zinc-600 font-body font-mono">{deal.vin}</div>}
                     </td>
                     <td className="px-4 py-3 text-sm text-white font-body">{customer?.name || "—"}</td>
                     <td className="px-4 py-3">
@@ -255,8 +648,24 @@ export default function CRM() {
                         {[deal.vehicleYear, deal.vehicleMake, deal.vehicleModel].filter(Boolean).join(" ") || "—"}
                       </div>
                     </td>
+                    <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
+                      <Select
+                        value={(deal as any).assignedTo || ""}
+                        onValueChange={val => updateDealMutation.mutate({ id: deal.id, data: { assignedTo: val } })}
+                      >
+                        <SelectTrigger className="w-32 h-7 text-xs border-white/10 bg-white/5 font-body" data-testid={`select-assigned-${deal.id}`}>
+                          <SelectValue placeholder="Unassigned" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="" className="text-xs font-body">Unassigned</SelectItem>
+                          {salesUsers.map(u => (
+                            <SelectItem key={u.username} value={u.displayName} className="text-xs font-body">{u.displayName}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </td>
                     <td className="px-4 py-3 text-xs text-zinc-400 font-body">{deal.salesRep || "—"}</td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
                       <Select
                         value={deal.stage}
                         onValueChange={val => updateDealMutation.mutate({ id: deal.id, data: { stage: val } })}
@@ -265,11 +674,12 @@ export default function CRM() {
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          {dealStages.map(s => (
-                            <SelectItem key={s.value} value={s.value} className="text-xs font-body">{s.label}</SelectItem>
-                          ))}
+                          {dealStages.map(s => <SelectItem key={s.value} value={s.value} className="text-xs font-body">{s.label}</SelectItem>)}
                         </SelectContent>
                       </Select>
+                    </td>
+                    <td className="px-4 py-3">
+                      <ChevronRight size={14} className="text-zinc-600" />
                     </td>
                   </tr>
                 );
@@ -277,6 +687,16 @@ export default function CRM() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {/* Deal Detail Drawer */}
+      {liveSelectedDeal && (
+        <DealDrawer
+          deal={liveSelectedDeal}
+          customer={customers.find(c => c.id === liveSelectedDeal.customerId)}
+          onClose={() => setSelectedDeal(null)}
+          users={salesUsers}
+        />
       )}
 
       {/* Customer Notes Dialog */}
@@ -306,11 +726,13 @@ export default function CRM() {
         onSubmit={data => createDealMutation.mutate(data)}
         isPending={createDealMutation.isPending}
         customers={customers}
+        salesUsers={salesUsers}
       />
     </div>
   );
 }
 
+// ── New Customer Dialog ────────────────────────────────────────────────────────
 function NewCustomerDialog({ open, onClose, onSubmit, isPending }: any) {
   const { register, handleSubmit, reset, setValue } = useForm();
   return (
@@ -327,9 +749,7 @@ function NewCustomerDialog({ open, onClose, onSubmit, isPending }: any) {
           <div>
             <Label className="text-xs text-zinc-400 font-body">Type</Label>
             <Select onValueChange={v => setValue("type", v)} defaultValue="commercial">
-              <SelectTrigger className="mt-1 bg-white/5 border-white/10 font-body text-sm">
-                <SelectValue />
-              </SelectTrigger>
+              <SelectTrigger className="mt-1 bg-white/5 border-white/10 font-body text-sm"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="government">Government</SelectItem>
                 <SelectItem value="commercial">Commercial</SelectItem>
@@ -363,33 +783,22 @@ function NewCustomerDialog({ open, onClose, onSubmit, isPending }: any) {
   );
 }
 
-function NewDealDialog({ open, onClose, onSubmit, isPending, customers }: any) {
+// ── New Deal Dialog ────────────────────────────────────────────────────────────
+function NewDealDialog({ open, onClose, onSubmit, isPending, customers, salesUsers }: any) {
   const { register, handleSubmit, reset, setValue, watch } = useForm();
   const { toast } = useToast();
   const vinValue = watch("vin", "");
 
   const vinDecodeMutation = useMutation({
-    mutationFn: (v: string) =>
-      apiRequest("GET", `/api/vin/decode/${v}`).then(r => r.json()),
+    mutationFn: (v: string) => apiRequest("GET", `/api/vin/decode/${v}`).then(r => r.json()),
     onSuccess: (data: any) => {
-      if (data.year) setValue("vehicleYear", data.year);
-      if (data.make) setValue("vehicleMake", data.make);
+      if (data.year)  setValue("vehicleYear", data.year);
+      if (data.make)  setValue("vehicleMake", data.make);
       if (data.model) setValue("vehicleModel", data.model);
       toast({ title: "VIN Decoded", description: `${data.year} ${data.make} ${data.model}` });
     },
-    onError: () => {
-      toast({ title: "Decode failed", description: "Check VIN and try again", variant: "destructive" });
-    },
+    onError: () => toast({ title: "Decode failed", variant: "destructive" }),
   });
-
-  function handleVinDecode() {
-    const cleaned = vinValue.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
-    if (cleaned.length !== 17) {
-      toast({ title: "Invalid VIN", description: "VIN must be 17 characters", variant: "destructive" });
-      return;
-    }
-    vinDecodeMutation.mutate(cleaned);
-  }
 
   return (
     <Dialog open={open} onOpenChange={v => { if (!v) { reset(); onClose(); } }}>
@@ -401,13 +810,9 @@ function NewDealDialog({ open, onClose, onSubmit, isPending, customers }: any) {
           <div>
             <Label className="text-xs text-zinc-400 font-body">Customer *</Label>
             <Select onValueChange={v => setValue("customerId", v)}>
-              <SelectTrigger className="mt-1 bg-white/5 border-white/10 font-body text-sm">
-                <SelectValue placeholder="Select customer" />
-              </SelectTrigger>
+              <SelectTrigger className="mt-1 bg-white/5 border-white/10 font-body text-sm"><SelectValue placeholder="Select customer" /></SelectTrigger>
               <SelectContent>
-                {customers.map((c: Customer) => (
-                  <SelectItem key={c.id} value={String(c.id)} className="font-body text-sm">{c.name}</SelectItem>
-                ))}
+                {customers.map((c: Customer) => <SelectItem key={c.id} value={String(c.id)} className="font-body text-sm">{c.name}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -416,43 +821,43 @@ function NewDealDialog({ open, onClose, onSubmit, isPending, customers }: any) {
             <div className="flex gap-2 mt-1">
               <Input
                 {...register("vin")}
-                placeholder="Enter 17-char VIN to auto-fill"
+                placeholder="Enter 17-char VIN"
                 className="bg-white/5 border-white/10 text-white font-mono text-sm tracking-wider flex-1"
                 data-testid="input-deal-vin"
               />
               <Button
-                type="button"
-                size="sm"
-                onClick={handleVinDecode}
+                type="button" size="sm"
+                onClick={() => {
+                  const cleaned = vinValue.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+                  if (cleaned.length !== 17) { toast({ title: "Invalid VIN", variant: "destructive" }); return; }
+                  vinDecodeMutation.mutate(cleaned);
+                }}
                 disabled={vinDecodeMutation.isPending || vinValue.replace(/[^A-Za-z0-9]/g, "").length !== 17}
                 className="bg-violet-500/20 text-violet-300 border border-violet-500/30 hover:bg-violet-500/30 font-body text-xs h-9 px-3"
-                data-testid="button-decode-deal-vin"
               >
-                {vinDecodeMutation.isPending ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <><Zap size={12} className="mr-1" /> Decode</>
-                )}
+                {vinDecodeMutation.isPending ? <Loader2 size={13} className="animate-spin" /> : <><Zap size={12} className="mr-1" /> Decode</>}
               </Button>
             </div>
           </div>
           <div className="grid grid-cols-3 gap-3">
-            <div>
-              <Label className="text-xs text-zinc-400 font-body">Year</Label>
-              <Input {...register("vehicleYear")} placeholder="2025" className="mt-1 bg-white/5 border-white/10 text-white font-body text-sm" />
-            </div>
-            <div>
-              <Label className="text-xs text-zinc-400 font-body">Make</Label>
-              <Input {...register("vehicleMake")} placeholder="Ford" className="mt-1 bg-white/5 border-white/10 text-white font-body text-sm" />
-            </div>
-            <div>
-              <Label className="text-xs text-zinc-400 font-body">Model</Label>
-              <Input {...register("vehicleModel")} placeholder="F-150" className="mt-1 bg-white/5 border-white/10 text-white font-body text-sm" />
-            </div>
+            <div><Label className="text-xs text-zinc-400 font-body">Year</Label><Input {...register("vehicleYear")} placeholder="2025" className="mt-1 bg-white/5 border-white/10 text-white font-body text-sm" /></div>
+            <div><Label className="text-xs text-zinc-400 font-body">Make</Label><Input {...register("vehicleMake")} placeholder="Ford" className="mt-1 bg-white/5 border-white/10 text-white font-body text-sm" /></div>
+            <div><Label className="text-xs text-zinc-400 font-body">Model</Label><Input {...register("vehicleModel")} placeholder="F-150" className="mt-1 bg-white/5 border-white/10 text-white font-body text-sm" /></div>
           </div>
-          <div>
-            <Label className="text-xs text-zinc-400 font-body">Sales Rep</Label>
-            <Input {...register("salesRep")} className="mt-1 bg-white/5 border-white/10 text-white font-body text-sm" />
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="text-xs text-zinc-400 font-body">Sales Rep</Label>
+              <Input {...register("salesRep")} className="mt-1 bg-white/5 border-white/10 text-white font-body text-sm" />
+            </div>
+            <div>
+              <Label className="text-xs text-zinc-400 font-body">Assigned To</Label>
+              <Select onValueChange={v => setValue("assignedTo", v)}>
+                <SelectTrigger className="mt-1 bg-white/5 border-white/10 font-body text-sm"><SelectValue placeholder="Unassigned" /></SelectTrigger>
+                <SelectContent>
+                  {salesUsers.map((u: any) => <SelectItem key={u.username} value={u.displayName} className="font-body text-sm">{u.displayName}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           <DialogFooter>
             <Button type="button" variant="ghost" className="text-zinc-400 font-body text-sm" onClick={onClose}>Cancel</Button>

@@ -55,6 +55,7 @@ export const deals = sqliteTable("deals", {
   customerId: integer("customer_id").notNull(),
   contactId: integer("contact_id"),
   salesRep: text("sales_rep"),
+  assignedTo: text("assigned_to"),
   stage: text("stage").notNull().default("prospect"), // prospect | quote_sent | po_received | in_production | delivered | lost
   vehicleMake: text("vehicle_make"),
   vehicleModel: text("vehicle_model"),
@@ -67,6 +68,20 @@ export const deals = sqliteTable("deals", {
 export const insertDealSchema = createInsertSchema(deals).omit({ id: true, createdAt: true });
 export type InsertDeal = z.infer<typeof insertDealSchema>;
 export type Deal = typeof deals.$inferSelect;
+
+// ── Deal Communications ───────────────────────────────────────────────────────
+export const dealCommunications = sqliteTable("deal_communications", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  dealId: integer("deal_id").notNull(),
+  agentName: text("agent_name").notNull(),
+  type: text("type").notNull().default("note"), // call | email | in_person | note
+  lastContactDate: text("last_contact_date").notNull().default(""),
+  message: text("message").notNull(),
+  createdAt: text("created_at").notNull().default(""),
+});
+export const insertDealCommSchema = createInsertSchema(dealCommunications).omit({ id: true, createdAt: true });
+export type InsertDealComm = z.infer<typeof insertDealCommSchema>;
+export type DealComm = typeof dealCommunications.$inferSelect;
 
 // ── Parts ─────────────────────────────────────────────────────────────────────
 export const parts = sqliteTable("parts", {
@@ -126,6 +141,8 @@ export const quotes = sqliteTable("quotes", {
   notes: text("notes"),
   lineItems: text("line_items").notNull().default("[]"), // JSON
   fees: text("fees").notNull().default("[]"), // JSON
+  upfitConfig: text("upfit_config").default(""), // JSON: saved upfit builder diagram config
+  customerId: integer("customer_id"),
   createdAt: text("created_at").notNull().default(""),
   archivedAt: text("archived_at"),
 });
@@ -145,6 +162,8 @@ export const workOrders = sqliteTable("work_orders", {
   actualHours: real("actual_hours").default(0),
   vehicleInfo: text("vehicle_info"),
   notes: text("notes"),
+  partsManifest: text("parts_manifest").default("[]"), // JSON: [{partId, partNumber, description, qty, notes}]
+  upfitConfig: text("upfit_config").default(""), // JSON: copied from quote upfit builder config
   // Cost tracking for reporting
   partsCost: real("parts_cost").default(0),
   laborCost: real("labor_cost").default(0),

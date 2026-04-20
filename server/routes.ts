@@ -1,7 +1,7 @@
 import type { Express } from "express";
 import type { Server } from "http";
 import { storage } from "./storage";
-import { insertCustomerSchema, insertDealSchema, insertPartSchema, insertQuoteSchema, insertWorkOrderSchema, insertAgentLogSchema, insertContactSchema, insertTemplateSchema, insertPurchaseOrderSchema, insertTimeEntrySchema, insertUserSchema, insertLeadSchema, insertVehicleSchema, insertPartCostHistorySchema, insertNoteSchema, insertQcChecklistSchema } from "@shared/schema";
+import { insertCustomerSchema, insertDealSchema, insertPartSchema, insertQuoteSchema, insertWorkOrderSchema, insertAgentLogSchema, insertContactSchema, insertTemplateSchema, insertPurchaseOrderSchema, insertTimeEntrySchema, insertUserSchema, insertLeadSchema, insertVehicleSchema, insertPartCostHistorySchema, insertNoteSchema, insertQcChecklistSchema, insertDealCommSchema } from "@shared/schema";
 import { XMLParser } from "fast-xml-parser";
 
 // ── ADF/XML Lead Parser ───────────────────────────────────────────────────────
@@ -193,6 +193,21 @@ export function registerRoutes(httpServer: Server, app: Express) {
     res.json(updated);
   });
 
+  // Deal Communications
+  app.get("/api/deals/:id/comms", (req, res) => {
+    res.json(storage.getDealComms(Number(req.params.id)));
+  });
+  app.post("/api/deals/:id/comms", (req, res) => {
+    const body = { ...req.body, dealId: Number(req.params.id) };
+    const parsed = insertDealCommSchema.safeParse(body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.message });
+    res.status(201).json(storage.createDealComm(parsed.data));
+  });
+  app.delete("/api/deals/comms/:commId", (req, res) => {
+    storage.deleteDealComm(Number(req.params.commId));
+    res.json({ success: true });
+  });
+
   // Parts
   app.get("/api/parts", (_req, res) => res.json(storage.getParts()));
   app.post("/api/parts", (req, res) => {
@@ -234,6 +249,60 @@ export function registerRoutes(httpServer: Server, app: Express) {
     const updated = storage.updateQuote(Number(req.params.id), req.body);
     if (!updated) return res.status(404).json({ message: "Not found" });
     res.json(updated);
+  });
+
+  // Convert quote to work order
+  app.post("/api/quotes/:id/convert-to-wo", (req, res) => {
+    const quote = storage.getQuote(Number(req.params.id));
+    if (!quote) return res.status(404).json({ message: "Quote not found" });
+    const deal = storage.getDeal(quote.dealId);
+    if (!deal) return res.status(404).json({ message: "Deal not found" });
+    // Build parts manifest from quote line items (no pricing — just part info + qty + notes)
+    const lineItems = JSON.parse(quote.lineItems || "[]");
+    const partsManifest = lineItems.map((item: any) => ({
+      partId: item.partId || null,
+      partNumber: item.partNumber || "",
+      description: item.description || "",
+      qty: item.qty || 1,
+      notes: item.techNotes || item.notes || "",
+    }));
+    const woNumber = `WO-${Date.now().toString().slice(-6)}`;
+    const vehicleInfo = [deal.vehicleYear, deal.vehicleMake, deal.vehicleModel].filter(Boolean).join(" ") || "";
+    const newWO = storage.createWorkOrder({
+      dealId: deal.id,
+      quoteId: quote.id,
+      woNumber,
+      stage: "po_received",
+      assignedTech: null,
+      estimatedHours: quote.estimatedHours || 0,
+      actualHours: 0,
+      vehicleInfo,
+      notes: quote.notes || "",
+      partsManifest: JSON.stringify(partsManifest),
+      upfitConfig: quote.upfitConfig || "",
+      partsCost: 0, laborCost: 0, totalCost: 0, revenue: quote.grandTotal || 0,
+    } as any);
+    // Mark quote as po_received
+    storage.updateQuote(quote.id, { status: "po_received" });
+    res.status(201).json(newWO);
+  });
+
+  // Parts on-order status: given a part description, check active POs
+  app.get("/api/parts/on-order-status", (req, res) => {
+    const pos = storage.getPurchaseOrders();
+    const openPos = pos.filter(p => !["received", "cancelled"].includes(p.status));
+    // Return map of partId -> { poNumber, status }
+    const onOrder: Record<number, { poNumber: string; status: string }[]> = {};
+    for (const po of openPos) {
+      const items = JSON.parse(po.lineItems || "[]");
+      for (const item of items) {
+        if (item.partId) {
+          if (!onOrder[item.partId]) onOrder[item.partId] = [];
+          onOrder[item.partId].push({ poNumber: po.poNumber, status: po.status });
+        }
+      }
+    }
+    res.json(onOrder);
   });
 
   // Work Orders

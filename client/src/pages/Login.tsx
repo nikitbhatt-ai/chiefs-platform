@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Shield, AlertCircle } from "lucide-react";
+import { LOGO_SRC } from "@/lib/logo";
 
 export default function Login() {
   const { login } = useAuth();
@@ -38,16 +39,13 @@ export default function Login() {
       <div className="w-full max-w-sm">
         {/* Logo */}
         <div className="flex flex-col items-center mb-8">
-          <svg aria-label="Chiefs Pursuit Surplus" viewBox="0 0 32 32" width="48" height="48" fill="none">
-            <polygon points="16,2 30,28 2,28" stroke="#F59E0B" strokeWidth="2.5" fill="none" strokeLinejoin="round"/>
-            <line x1="16" y1="10" x2="16" y2="19" stroke="#F59E0B" strokeWidth="2.5" strokeLinecap="round"/>
-            <circle cx="16" cy="23" r="1.5" fill="#F59E0B"/>
-          </svg>
-          <div className="text-center mt-3">
-            <div className="text-sm font-bold tracking-widest text-amber-400 uppercase font-display">Chiefs</div>
-            <div className="text-xs text-zinc-500 tracking-wider uppercase font-body">Pursuit Surplus</div>
-          </div>
-          <div className="text-xs text-zinc-600 font-body mt-2">Fleet Upfitting Operations Platform</div>
+          <img
+            src={LOGO_SRC}
+            alt="Chiefs Pursuit Surplus"
+            className="w-64 object-contain"
+            style={{ filter: "drop-shadow(0 2px 16px rgba(59,130,246,0.3))" }}
+          />
+          <div className="text-xs text-zinc-600 font-body mt-3">Fleet Upfitting Operations Platform</div>
         </div>
 
         {/* Login Form */}

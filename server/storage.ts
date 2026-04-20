@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import { eq, desc, sql, and } from "drizzle-orm";
 import {
   users, customers, contacts, deals, parts, preBuildTemplates, quotes, workOrders, agentLogs, purchaseOrders, timeEntries, leads,
-  vehicles, partCostHistory, notes, qcChecklists,
+  vehicles, partCostHistory, notes, qcChecklists, dealCommunications,
   type User, type InsertUser,
   type Customer, type InsertCustomer,
   type Contact, type InsertContact,
@@ -20,6 +20,7 @@ import {
   type PartCostHistory, type InsertPartCostHistory,
   type Note, type InsertNote,
   type QcChecklist, type InsertQcChecklist,
+  type DealComm, type InsertDealComm,
 } from "@shared/schema";
 
 const sqlite = new Database("chiefs_erp.db");
@@ -242,10 +243,24 @@ sqlite.exec(`
     completed_by TEXT,
     created_at TEXT NOT NULL DEFAULT ''
   );
+  CREATE TABLE IF NOT EXISTS deal_communications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    deal_id INTEGER NOT NULL,
+    agent_name TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'note',
+    last_contact_date TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT ''
+  );
 `);
+try { sqlite.exec(`ALTER TABLE deals ADD COLUMN assigned_to TEXT`); } catch {}
 
 // Add new columns to existing tables if they don't exist (migration for existing DBs)
 try { sqlite.exec(`ALTER TABLE parts ADD COLUMN cost_layers TEXT NOT NULL DEFAULT '[]'`); } catch {}
+try { sqlite.exec(`ALTER TABLE quotes ADD COLUMN upfit_config TEXT DEFAULT ''`); } catch {}
+try { sqlite.exec(`ALTER TABLE quotes ADD COLUMN customer_id INTEGER`); } catch {}
+try { sqlite.exec(`ALTER TABLE work_orders ADD COLUMN parts_manifest TEXT DEFAULT '[]'`); } catch {}
+try { sqlite.exec(`ALTER TABLE work_orders ADD COLUMN upfit_config TEXT DEFAULT ''`); } catch {}
 try { sqlite.exec(`ALTER TABLE work_orders ADD COLUMN parts_cost REAL DEFAULT 0`); } catch {}
 try { sqlite.exec(`ALTER TABLE work_orders ADD COLUMN labor_cost REAL DEFAULT 0`); } catch {}
 try { sqlite.exec(`ALTER TABLE work_orders ADD COLUMN total_cost REAL DEFAULT 0`); } catch {}
@@ -290,6 +305,11 @@ export interface IStorage {
   getDeal(id: number): Deal | undefined;
   createDeal(data: InsertDeal): Deal;
   updateDeal(id: number, data: Partial<InsertDeal>): Deal | undefined;
+
+  // Deal Communications
+  getDealComms(dealId: number): DealComm[];
+  createDealComm(data: InsertDealComm): DealComm;
+  deleteDealComm(id: number): void;
 
   // Parts
   getParts(includeArchived?: boolean): Part[];
@@ -447,6 +467,20 @@ export class Storage implements IStorage {
   }
   updateDeal(id: number, data: Partial<InsertDeal>): Deal | undefined {
     return db.update(deals).set(data).where(eq(deals.id, id)).returning().get();
+  }
+
+  // Deal Communications
+  getDealComms(dealId: number): DealComm[] {
+    return db.select().from(dealCommunications)
+      .where(eq(dealCommunications.dealId, dealId))
+      .orderBy(desc(dealCommunications.createdAt))
+      .all();
+  }
+  createDealComm(data: InsertDealComm): DealComm {
+    return db.insert(dealCommunications).values({ ...data, createdAt: now() }).returning().get();
+  }
+  deleteDealComm(id: number): void {
+    db.delete(dealCommunications).where(eq(dealCommunications.id, id)).run();
   }
 
   // Parts

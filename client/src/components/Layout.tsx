@@ -3,6 +3,7 @@ import {
   LayoutDashboard, Users, FileText, Package, Wrench, Bot, ShoppingCart,
   AlertTriangle, Clock, BarChart3, LogOut, User, Shield, Car, Inbox, Truck, PenTool
 } from "lucide-react";
+import { LOGO_SRC } from "@/lib/logo";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
@@ -19,7 +20,7 @@ const navItems: NavItem[] = [
   { path: "/", label: "Dashboard", icon: LayoutDashboard, roles: ["admin", "sales", "warehouse", "tech"], section: "Operations" },
   { path: "/leads", label: "Leads Inbox", icon: Inbox, roles: ["admin", "sales"] },
   { path: "/vehicles", label: "Vehicle Lot", icon: Truck, roles: ["admin", "sales", "warehouse"], section: "Operations" },
-  { path: "/cad-builder", label: "CAD Builder", icon: PenTool, roles: ["admin", "sales"] },
+  { path: "/cad-builder", label: "Upfit Builder", icon: PenTool, roles: ["admin", "sales"] },
   { path: "/crm", label: "CRM", icon: Users, roles: ["admin", "sales"] },
   { path: "/quotes", label: "Quote Builder", icon: FileText, roles: ["admin", "sales"] },
   { path: "/inventory", label: "Inventory", icon: Package, roles: ["admin", "warehouse"] },
@@ -59,18 +60,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       {/* Sidebar */}
       <aside className="w-[220px] flex-shrink-0 bg-[#080810] border-r border-white/5 flex flex-col">
         {/* Logo */}
-        <div className="px-4 pt-5 pb-4 border-b border-white/5">
-          <div className="flex items-center gap-2.5">
-            <svg aria-label="Chiefs Pursuit Surplus" viewBox="0 0 32 32" width="28" height="28" fill="none">
-              <polygon points="16,2 30,28 2,28" stroke="#F59E0B" strokeWidth="2.5" fill="none" strokeLinejoin="round"/>
-              <line x1="16" y1="10" x2="16" y2="19" stroke="#F59E0B" strokeWidth="2.5" strokeLinecap="round"/>
-              <circle cx="16" cy="23" r="1.5" fill="#F59E0B"/>
-            </svg>
-            <div>
-              <div className="text-[11px] font-bold tracking-widest text-amber-400 uppercase font-display leading-none">Chiefs</div>
-              <div className="text-[9px] text-zinc-500 tracking-wider uppercase leading-tight font-body">Pursuit Surplus</div>
-            </div>
-          </div>
+        <div className="px-3 pt-4 pb-3 border-b border-white/5">
+          <img
+            src={LOGO_SRC}
+            alt="Chiefs Pursuit Surplus"
+            className="w-full object-contain"
+            style={{ maxHeight: 44, filter: "drop-shadow(0 1px 6px rgba(59,130,246,0.2))" }}
+          />
         </div>
 
         {/* Nav */}
